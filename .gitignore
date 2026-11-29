@@ -1,1 +1,8 @@
 *.exe
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+artifacts/
+results/*.npy
+.hf_cache/
