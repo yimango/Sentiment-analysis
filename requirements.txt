@@ -1,0 +1,11 @@
+torch>=2.5
+scikit-learn>=1.5
+transformers>=4.45
+tokenizers>=0.20
+safetensors>=0.4
+pandas>=2.2
+numpy>=2.0
+scipy>=1.14
+tqdm>=4.66
+joblib>=1.4
+pytest>=8.0
