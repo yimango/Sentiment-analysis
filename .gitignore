@@ -6,3 +6,6 @@ __pycache__/
 artifacts/
 results/*.npy
 .hf_cache/
+.vs/
+.vscode/
+.idea/
