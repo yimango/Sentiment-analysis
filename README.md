@@ -11,18 +11,27 @@ A reproducible, leak-free, calibrated binary sentiment classification benchmark 
 
 ---
 
-## Legacy-to-New Architectural Overhaul
+## Project Purpose & Architecture
 
-This repository replaces five broken legacy standalone scripts (`cnn_main.py`, `lstm_main.py`, `stacked_lstm.py`, `transformer_main.py`, `lstm_interaction.py`) with a modular, tested `src/sentiment/` pipeline that fixes every root methodological and architectural defect:
+This project is a reproducible, leak-free, calibrated binary sentiment classification benchmark and unified inference suite for social media text, evaluated end-to-end on **Sentiment140** (`1.28M` raw training tweets, `320k` test tweets). It provides a controlled, apples-to-apples comparison spanning classical sparse linear models, compact from-scratch neural sequence models, domain-pretrained Transformers, and calibrated multi-family ensembling — backed by a single CLI and Python API (`predict.py`) and automated regression verification.
 
-| Failure Mode in Legacy Codebase | Root Flaw | New Multi-Track Architecture Fix |
-| --- | --- | --- |
-| **Dead Neutral Class** | 3-class classification heads (`{0, 1, 2}`) trained on Sentiment140's strictly binary `{0, 2}` labels, wasting capacity and skewing softmax calibration | Strict binary remapping (`{0: 0, 2: 1}` -> `Negative` / `Positive`) enforced in `src/sentiment/config.py` and verified by contract tests |
-| **`seq_len=1` BoW Transformer** | `transformer_main.py` mean-pooled token embeddings into a single vector (`seq_len=1`) before self-attention, eliminating word order and negation scope | True token-sequence fine-tuning (`max_len=96`, dynamic padding to multiples of 8) on `cardiffnlp/twitter-roberta-base-2022-154m` (and optional `microsoft/deberta-v3-base`) with `bf16` AMP and differential LRs |
-| **Fake BoW MLP CNN** | `cnn_main.py` ran convolutions over pooled bag-of-words features rather than sequential n-gram receptive fields | Genuine **Multi-Scale TextCNN** (`kernel_sizes=(2,3,4,5)`, `SpatialDropout1D`, masked max+mean pooling) and **Packed 2-Layer Attention BiLSTM** (additive self-attention + mean + max pooling) |
-| **515k Word-Vocab Bloat** | Unpruned ~515k word vocabulary inflated checkpoints, caused severe OOV loss on Twitter slang/elongations, and fractured preprocessing | Shared **32k Byte-Level BPE** tweet tokenizer (`artifacts/tokenizer_bpe_32k.json`) with compact `24.8 MB` / `33.5 MB` bundles and profile-matched tweet preprocessing (`neural_tweet`, `transformer_tweet`) |
-| **Train/Val & Test Leakage** | Raw duplicate and conflicting-label tweets leaked across splits; uncalibrated raw logits reported only Accuracy | Deduplicated, conflict-free 90/10 train/val split (`0` exact overlap), zero-leak `test_clean_mask` (`314,972` / `320,000` clean rows), and post-hoc validation temperature scaling (`T`) |
-| **No Unified Inference or Tests** | Ad-hoc scripts with inconsistent preprocessing and zero automated regression gates | Unified `predict.py` CLI & `SentimentPredictor` API across all 4 tracks plus a 12-test `pytest` unit, bundle round-trip, and end-to-end regression suite |
+### Core Design Principles
+
+- **Calibrated Binary Probabilities:** Strict binary label schema (`{0: Negative, 1: Positive}`) paired with post-hoc validation temperature scaling (`T`) to align predicted confidences with empirical accuracy and minimize Negative Log-Likelihood (NLL) and Expected Calibration Error (ECE).
+- **Split Hygiene & Leakage Auditing:** Conflicting-label texts are dropped and exact duplicates are removed before stratified 90/10 train/validation splitting (`0` train/val text overlap), while `test_clean_mask` tracks exact train/test text overlap to report both full (`320,000`) and zero-leak clean (`314,972`) test metrics.
+- **Profile-Matched Preprocessing & Compact Tokenization:** Dedicated tweet preprocessing profiles (`neural_tweet` for sparse and from-scratch neural tracks; `transformer_tweet` preserving casing, punctuation, contractions, and emoticons for pretrained Transformers) paired with a shared `32k` Byte-Level BPE tokenizer (`artifacts/tokenizer_bpe_32k.json`) that handles slang and character elongations cleanly.
+- **F-Score-First & Slice-Level Diagnostics:** Every track is judged on Macro-F1, per-class Negative/Positive Precision, Recall, and F1, and zero-leak Clean Macro-F1 alongside ROC-AUC, PR-AUC, Accuracy, Log-Loss, Brier Score, ECE, and five diagnostic linguistic slices (`negation`, `short`, `exclamation`, `question`, `mention`).
+- **Standardized Artifacts & Unified Inference:** All tracks emit identical artifact contracts (`meta.json`, `metrics.json`, `val_logits.npy`, `test_logits.npy`), enabling seamless model swapping through `predict.py` and `SentimentPredictor` as well as deterministic ensembling and label-noise auditing.
+
+### Four-Track Architecture Overview
+
+| Track | Run | Architecture & Key Components | Preprocessing / Tokenization | Role in Benchmark |
+| --- | --- | --- | --- | --- |
+| **Track 1** | `track1_tfidf` | Sparse Word `(1–3)` + Char_wb `(3–5)` TF-IDF (`350k` features) + Logistic Regression (`4.91 MB`, CPU) | `neural_tweet` + custom tweet token regex | Fast, lightweight lexical & subword baseline |
+| **Track 2a** | `track2a_textcnn` | Multi-Scale 1D TextCNN (`kernel_sizes=(2,3,4,5)`, `SpatialDropout1D`, masked global max + mean pooling; `6.49M` params, `24.78 MB`) | `neural_tweet` + `32k` Byte-Level BPE | Compact from-scratch local n-gram sequence model |
+| **Track 2b** | `track2b_attnbilstm` | Packed 2-Layer Bidirectional LSTM with masked additive self-attention + mean + max 3-way pooling (`8.78M` params, `33.50 MB`) | `neural_tweet` + `32k` Byte-Level BPE | Compact from-scratch sequential & negation-aware model |
+| **Track 3a / 3b** | `track3a_twitter_roberta` | Domain-pretrained `cardiffnlp/twitter-roberta-base-2022-154m` (also supports `microsoft/deberta-v3-base` / `distilroberta-base`), `bf16` AMP, differential backbone/head LRs (`478.91 MB`) | `transformer_tweet` + HF fast tokenizer (`max_len=96`) | High-accuracy contextual Transformer fine-tuning |
+| **Track 4** | `track4_ensemble` | SLSQP simplex-weighted logit blend across all calibrated tracks + final ensemble temperature `T_ens` + validation label-noise audit | Per-component profile dispatch via `SentimentPredictor` | Best overall F1, ROC-AUC, PR-AUC, and Log-Loss |
 
 ---
 
